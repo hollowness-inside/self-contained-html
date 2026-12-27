@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireshark JSON Deduplicator</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#131b2e;--panel2:#0e1628;--line:#26334c;--text:#e8edf7;--muted:#9ba9c2;--accent:#8ab4ff;--green:#8bd5a5;--orange:#f2c078}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,Segoe UI,sans-serif}main{max-width:1120px;margin:32px auto;padding:0 20px}.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:22px}h1{font-size:25px;margin:0 0 5px}p{margin:0;color:var(--muted)}.tag{border:1px solid var(--line);border-radius:20px;padding:5px 10px;color:var(--muted)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:17px;margin-bottom:15px}.panel h2{font-size:15px;margin:0 0 13px}.drop{display:block;border:1px dashed #526482;background:var(--panel2);border-radius:10px;padding:25px;text-align:center;cursor:pointer}.drop.drag{border-color:var(--accent)}.drop strong{display:block;font-size:15px}.drop small,.hint{color:var(--muted);font-size:12px}input[type=file]{display:none}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:13px}select,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:#1a2740;color:var(--text)}button{cursor:pointer}button.primary{background:#315c9e;border-color:#477bc5}button:disabled{opacity:.4;cursor:not-allowed}.check{display:flex;align-items:center;gap:8px;color:var(--muted)}.status{margin-top:12px;min-height:20px;color:var(--muted)}.bar{height:8px;background:#26334c;border-radius:20px;overflow:hidden;margin-top:10px}.bar>div{height:100%;width:0;background:var(--green);transition:width .1s}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}.stat{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px}.stat b{display:block;font-size:21px}.stat span{font-size:12px;color:var(--muted)}.tablewrap{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);position:sticky;top:0;background:var(--panel)}.actions{display:flex;gap:8px;flex-wrap:wrap}.warning{color:var(--orange)}@media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.top{display:block}}
+</style>
+</head>
+<body><main>
+<div class="top"><div><h1>Wireshark JSON Deduplicator</h1><p>Deduplicate repeated packet records while preserving one untouched original packet per group.</p></div><span class="tag">Local processing · No upload</span></div>
+<div class="grid">
+<section class="panel"><h2>1. Load capture JSON</h2>
+<label class="drop" id="drop"><strong>Drop a JSON file here</strong><small>or click to choose · supports tshark -T json and Elasticsearch packet arrays</small><input id="file" type="file" accept=".json,.txt,application/json"></label>
+<div class="row"><button id="demo">Load sample</button><span class="hint" id="filename">No file selected</span></div><div class="status" id="status" role="status">Choose a file to begin.</div><div class="bar"><div id="progress"></div></div></section>
+<section class="panel"><h2>2. Deduplication settings</h2>
+<div class="row"><label for="mode">Mode</label><select id="mode"><option value="conservative">Conservative — exact packet fields</option><option value="balanced" selected>Balanced — ignore capture metadata</option><option value="aggressive">Aggressive — also ignore stream counters</option></select></div>
+<div class="row"><label class="check"><input type="checkbox" id="ignoreMac"> Ignore Ethernet MAC addresses</label></div>
+<div class="row"><label class="check"><input type="checkbox" id="keepRetr" checked> Keep TCP retransmissions separate</label></div>
+<p class="hint">Balanced mode preserves IPs, ports, DNS names, protocol flags and payloads. It only ignores per-capture metadata such as timestamps, frame numbers, checksums and IP IDs. This is intentionally safer than masking arbitrary payload values.</p>
+<div class="row"><button class="primary" id="process" disabled>Process packets</button></div></section>
+</div>
+<section class="panel"><h2>3. Results</h2><div class="stats">
+<div class="stat"><b id="total">—</b><span>Input packets</span></div><div class="stat"><b id="unique">—</b><span>Groups retained</span></div><div class="stat"><b id="removed">—</b><span>Redundant occurrences</span></div><div class="stat"><b id="reduction">—</b><span>Reduction</span></div></div>
+<div class="row actions"><button class="primary" id="downloadUnique" disabled>Download representative packets JSON</button><button id="downloadSummary" disabled>Download summary JSON</button><button id="downloadCsv" disabled>Download groups CSV</button><button id="downloadLlm" disabled>Download structured YAML for LLM</button></div><p class="hint">The representative export retains the original packet object under each group. The YAML export preserves the complete nested packet structure, without repeating parent paths for every field.</p></section>
+<section class="panel"><h2>Groups preview</h2><div class="tablewrap"><table><thead><tr><th>Count</th><th>Protocol</th><th>Source</th><th>Destination</th><th>Info</th><th>First frame</th></tr></thead><tbody id="preview"><tr><td colspan="6" class="hint">No results yet.</td></tr></tbody></table></div></section>
+<p class="hint warning">Keep your original capture. Deduplication removes repeated observations and can erase timing/retransmission evidence. Use Conservative mode when packet timing or transport behavior matters.</p>
+</main>
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+let packets=[],groups=[],sourceName='capture.json',busy=false;
+const volatile=new Set([
+ 'frame.time','frame.time_utc','frame.time_epoch','frame.time_delta','frame.time_delta_displayed','frame.time_relative','frame.number','frame.len','frame.cap_len','frame.marked','frame.ignored',
+ 'frame.interface_id','frame.interface_name','frame.section_number','frame.offset_shift','frame.encoding','frame.coloring_rule.name','frame.coloring_rule.string',
+ 'ip.id','ip.checksum','ip.checksum.status','tcp.checksum','tcp.checksum.status','udp.checksum','udp.checksum.status',
+ 'tcp.time_relative','tcp.time_delta','udp.time_relative','udp.time_delta','udp.stream.pnum'
+]);
+const streamKeys=new Set(['ip.stream','tcp.stream','udp.stream']);
+function layersOf(p){return p&&p._source&&p._source.layers||p&&p.layers||p&&p._layers||p||{}}
+function flatten(obj,prefix='',out={}) {
+ if(!obj||typeof obj!=='object')return out;
+ for(const [k,v] of Object.entries(obj)){
+  const key=prefix?prefix+'.'+k:k;
+  if(v&&typeof v==='object'&&!Array.isArray(v))flatten(v,key,out);
+  else out[key]=v;
+ }
+ return out;
+}
+function scalar(v){if(v==null)return '';if(Array.isArray(v))return v.map(scalar).join(', ');if(typeof v==='object')return '';return String(v)}
+function get(f,...keys){for(const k of keys)if(f[k]!==undefined)return scalar(f[k]);return ''}
+function meta(p,i){
+ const f=flatten(layersOf(p));
+ const frame=get(f,'frame.number')||String(i+1);
+ const time=get(f,'frame.time_epoch','frame.time_utc','frame.time');
+ const src=get(f,'ip.src','ipv6.src','arp.src.proto_ipv4','eth.src','wlan.sa');
+ const dst=get(f,'ip.dst','ipv6.dst','arp.dst.proto_ipv4','eth.dst','wlan.da');
+ const proto=get(f,'frame.protocols')||Object.keys(layersOf(p)).filter(k=>k!=='frame').join(':')||'Unknown';
+ const info=get(f,'_ws.col.Info','_ws.col.info');
+ const retrans=Object.keys(f).some(k=>k.startsWith('tcp.analysis.retransmission')||k.startsWith('tcp.analysis.fast_retransmission')||k.startsWith('tcp.analysis.spurious_retransmission'));
+ return {f,frame,time,src,dst,proto,info,retrans};
+}
+function normalize(value,path,mode,ignoreMac){
+ if(Array.isArray(value))return value.map(v=>normalize(v,path,mode,ignoreMac));
+ if(value&&typeof value==='object'){
+  const out={};
+  for(const [k,v] of Object.entries(value)){
+   const full=path?path+'.'+k:k;
+   if(volatile.has(k)||volatile.has(full))continue;
+   if(ignoreMac&&['eth.src','eth.dst','eth.addr','eth.src_resolved','eth.dst_resolved'].includes(k))continue;
+   if(mode==='aggressive'&&streamKeys.has(k))continue;
+   out[k]=normalize(v,full,mode,ignoreMac);
+  }
+  return out;
+ }
+ return value;
+}
+function stable(v){
+ if(v===null||typeof v!=='object')return JSON.stringify(v);
+ if(Array.isArray(v))return '['+v.map(stable).join(',')+']';
+ return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}';
+}
+function extractPackets(data){
+ if(Array.isArray(data))return data;
+ if(data&&Array.isArray(data.packets))return data.packets;
+ if(data&&data.hits&&Array.isArray(data.hits.hits))return data.hits.hits;
+ if(data&&data._source&&data._source.layers)return [data];
+ throw new Error('Unrecognized JSON structure. Expected an array of packet objects, {packets:[...]}, or Elasticsearch {hits:{hits:[...]}}.');
+}
+async function loadFile(file){
+ $('status').textContent='Reading file…';$('progress').style.width='5%';
+ try{
+  const raw=await file.text();$('status').textContent='Parsing JSON…';$('progress').style.width='15%';
+  const data=JSON.parse(raw);packets=extractPackets(data);
+  if(!packets.length)throw new Error('The JSON contains no packet records.');
+  sourceName=file.name;$('filename').textContent=file.name+' · '+packets.length.toLocaleString()+' packets';
+  $('process').disabled=false;groups=[];disableDownloads(true);
+  $('status').textContent='Loaded '+packets.length.toLocaleString()+' packets. Click Process packets.';
+  $('progress').style.width='20%';
+ }catch(e){packets=[];$('process').disabled=true;$('status').textContent='Load failed: '+e.message;$('progress').style.width='0%'}
+}
+function disableDownloads(v){$('downloadUnique').disabled=$('downloadSummary').disabled=$('downloadCsv').disabled=$('downloadLlm').disabled=v}
+function render(){
+ const total=packets.length,unique=groups.length,removed=total-unique;
+ $('total').textContent=total.toLocaleString();$('unique').textContent=unique.toLocaleString();$('removed').textContent=removed.toLocaleString();$('reduction').textContent=total?((removed/total)*100).toFixed(1)+'%':'0%';
+ const body=$('preview');body.replaceChildren();
+ for(const g of groups.slice(0,250)){
+  const tr=document.createElement('tr');
+  for(const val of [g.count,g.protocol,g.source||'—',g.destination||'—',g.info||'(no Info column)',g.frames[0]]){
+   const td=document.createElement('td');td.textContent=String(val);tr.appendChild(td);
+  }body.appendChild(tr);
+ }
+ if(groups.length>250){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=6;td.textContent='Showing first 250 of '+groups.length+' groups.';tr.appendChild(td);body.appendChild(tr)}
+}
+async function processPackets(){
+ if(busy||!packets.length)return;
+ busy=true;$('process').disabled=true;disableDownloads(true);groups=[];
+ const mode=$('mode').value,ignoreMac=$('ignoreMac').checked,keepRetr=$('keepRetr').checked;
+ const map=new Map();const batch=250;let index=0;
+ $('status').textContent='Processing…';$('progress').style.width='20%';
+ try{
+  while(index<packets.length){
+   const end=Math.min(index+batch,packets.length);
+   for(;index<end;index++){
+    const packet=packets[index],m=meta(packet,index);
+    const normalized=normalize(layersOf(packet),'',mode,ignoreMac);
+    let sig=stable(normalized);
+    if(keepRetr&&m.retrans)sig+='|retransmission-frame:'+m.frame;
+    let g=map.get(sig);
+    if(!g){g={signature:sig,packet,count:0,frames:[],firstTime:m.time||null,lastTime:m.time||null,protocol:m.proto,source:m.src,destination:m.dst,info:m.info,retransmissions:0,representativeFrame:m.frame};map.set(sig,g)}
+    g.count++;g.frames.push(m.frame);if(!g.firstTime&&m.time)g.firstTime=m.time;if(m.time)g.lastTime=m.time;if(m.retrans)g.retransmissions++;
+   }
+   $('progress').style.width=(20+80*index/packets.length).toFixed(1)+'%';
+   $('status').textContent='Processed '+index.toLocaleString()+' / '+packets.length.toLocaleString()+' packets…';
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  groups=Array.from(map.values());
+  render();disableDownloads(false);
+  $('status').textContent='Finished: '+packets.length.toLocaleString()+' packets → '+groups.length.toLocaleString()+' groups.';
+ }catch(e){$('status').textContent='Processing failed: '+e.message}
+ finally{busy=false;$('process').disabled=packets.length===0}
+}
+function download(name,data,type='application/json'){
+ const blob=new Blob([data],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function outputUnique(){
+ const out={tool:'Wireshark JSON Deduplicator',version:2,source_file:sourceName,mode:$('mode').value,generated_at:new Date().toISOString(),input_packet_count:packets.length,group_count:groups.length,groups:groups.map(g=>({occurrences:g.count,first_seen:g.firstTime,last_seen:g.lastTime,source_frames:g.frames,representative_frame:g.representativeFrame,retransmission_occurrences:g.retransmissions,packet:g.packet}))};
+ download('packets-deduplicated.json',JSON.stringify(out,null,2));
+}
+function outputSummary(){
+ const protocols={};for(const g of groups)protocols[g.protocol]=(protocols[g.protocol]||0)+g.count;
+ const out={tool:'Wireshark JSON Deduplicator',version:2,source_file:sourceName,mode:$('mode').value,input_packets:packets.length,unique_groups:groups.length,redundant_occurrences:packets.length-groups.length,reduction_percent:packets.length?Number(((packets.length-groups.length)/packets.length*100).toFixed(2)):0,protocol_packet_counts:protocols,groups:groups.map(g=>({occurrences:g.count,protocol:g.protocol,source:g.source,destination:g.destination,info:g.info,first_frame:g.frames[0],last_frame:g.frames[g.frames.length-1],first_seen:g.firstTime,last_seen:g.lastTime,source_frames:g.frames,retransmissions:g.retransmissions}))};
+ download('network-summary.json',JSON.stringify(out,null,2));
+}
+
+function yamlScalar(value){
+ if(value===null)return 'null';
+ if(typeof value==='boolean'||typeof value==='number')return String(value);
+ // JSON double-quoted strings are valid YAML double-quoted scalars.
+ return JSON.stringify(String(value));
+}
+function toYaml(value,indent=0){
+ const pad=' '.repeat(indent);
+ if(value===null||typeof value!=='object')return pad+yamlScalar(value);
+ if(Array.isArray(value)){
+  if(value.length===0)return pad+'[]';
+  return value.map(item=>{
+   if(item!==null&&typeof item==='object'){
+    const nested=toYaml(item,indent+2);
+    return pad+'-\n'+nested;
+   }
+   return pad+'- '+yamlScalar(item);
+  }).join('\n');
+ }
+ const entries=Object.entries(value);
+ if(entries.length===0)return pad+'{}';
+ return entries.map(([key,item])=>{
+  const safeKey=/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)?key:JSON.stringify(key);
+  if(item!==null&&typeof item==='object'){
+   const nested=toYaml(item,indent+2);
+   return pad+safeKey+':\n'+nested;
+  }
+  return pad+safeKey+': '+yamlScalar(item);
+ }).join('\n');
+}
+function compactLayerFields(packet){
+ const cloned=structuredClone(packet);
+ const layers=cloned&&cloned._source&&cloned._source.layers
+  ?cloned._source.layers
+  :(cloned&&cloned.layers?cloned.layers:null);
+ if(!layers||typeof layers!=='object')return cloned;
+
+ // Wireshark names each field with its protocol prefix (frame.number,
+ // eth.src, ip.src, etc.). Once inside that protocol's layer object,
+ // remove the redundant prefix recursively, including inside *_tree objects.
+ function stripPrefix(value,prefix){
+  if(Array.isArray(value))return value.map(v=>stripPrefix(v,prefix));
+  if(!value||typeof value!=='object')return value;
+  const out={};
+  for(const [key,child] of Object.entries(value)){
+   const compactKey=key.startsWith(prefix+'.')?key.slice(prefix.length+1):key;
+   out[compactKey]=stripPrefix(child,prefix);
+  }
+  return out;
+ }
+ const compact={};
+ for(const [layerName,layerValue] of Object.entries(layers)){
+  compact[layerName]=stripPrefix(layerValue,layerName);
+ }
+ if(cloned._source)cloned._source.layers=compact;
+ else cloned.layers=compact;
+ return cloned;
+}
+function llmYaml(){
+ const protocols={};for(const g of groups)protocols[g.protocol]=(protocols[g.protocol]||0)+g.count;
+ const document={
+  capture:{
+   source_file:sourceName,
+   input_packets:packets.length,
+   retained_groups:groups.length,
+   redundant_occurrences_grouped:packets.length-groups.length,
+   deduplication_mode:$('mode').value,
+   protocol_distribution:protocols
+  },
+  notes:[
+   'Each group contains one original representative packet.',
+   'The packet object is preserved with its original nested structure and field names.',
+   'source_frames lists all original frame numbers grouped into this representative.',
+   'Grouping follows the selected normalization rules; it does not prove semantic equivalence.'
+  ],
+  packet_groups:groups.map((g,index)=>({
+   group:index+1,
+   occurrences:g.count,
+   source_frames:g.frames,
+   first_seen:g.firstTime,
+   last_seen:g.lastTime,
+   protocol:g.protocol,
+   source:g.source||null,
+   destination:g.destination||null,
+   retransmission_occurrences:g.retransmissions,
+   packet:compactLayerFields(g.packet)
+  }))
+ };
+ return '# YAML network capture: complete representative packet data\n'+toYaml(document)+'\n';
+}
+function outputCsv(){
+ const rows=[['occurrences','protocol','source','destination','info','first_frame','last_frame','first_seen','last_seen','retransmissions'],...groups.map(g=>[g.count,g.protocol,g.source,g.destination,g.info,g.frames[0],g.frames[g.frames.length-1],g.firstTime,g.lastTime,g.retransmissions])];
+ const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');download('packet-groups.csv',csv,'text/csv');
+}
+$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0])});
+$('drop').addEventListener('click',e=>{if(e.target.id!=='file')$('file').click()});
+$('drop').addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('drag')});
+$('drop').addEventListener('dragleave',()=>$('drop').classList.remove('drag'));
+$('drop').addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('drag');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])});
+$('process').addEventListener('click',processPackets);
+$('downloadUnique').addEventListener('click',outputUnique);$('downloadSummary').addEventListener('click',outputSummary);$('downloadCsv').addEventListener('click',outputCsv);$('downloadLlm').addEventListener('click',()=>download('network-llm-capture.yaml',llmYaml(),'application/yaml'));
+$('demo').addEventListener('click',()=>{
+ packets=[
+ {_source:{layers:{frame:{'frame.number':'1','frame.time_epoch':'1','frame.protocols':'eth:ethertype:ip:udp:mdns'},eth:{'eth.src':'aa','eth.dst':'bb'},ip:{'ip.src':'192.168.0.2','ip.dst':'224.0.0.251','ip.id':'1'},udp:{'udp.srcport':'5353','udp.dstport':'5353'},mdns:{'dns.qry.name':'device.local','dns.flags.response':'0'}}}},
+ {_source:{layers:{frame:{'frame.number':'2','frame.time_epoch':'2','frame.protocols':'eth:ethertype:ip:udp:mdns'},eth:{'eth.src':'aa','eth.dst':'bb'},ip:{'ip.src':'192.168.0.2','ip.dst':'224.0.0.251','ip.id':'2'},udp:{'udp.srcport':'5353','udp.dstport':'5353'},mdns:{'dns.qry.name':'device.local','dns.flags.response':'0'}}}},
+ {_source:{layers:{frame:{'frame.number':'3','frame.time_epoch':'3','frame.protocols':'eth:ethertype:ip:udp:mdns'},eth:{'eth.src':'aa','eth.dst':'bb'},ip:{'ip.src':'192.168.0.2','ip.dst':'224.0.0.251','ip.id':'3'},udp:{'udp.srcport':'5353','udp.dstport':'5353'},mdns:{'dns.qry.name':'printer.local','dns.flags.response':'0'}}}}
+ ];
+ sourceName='sample.json';$('filename').textContent='Sample data · 3 packets';$('process').disabled=false;disableDownloads(true);$('status').textContent='Sample loaded. Click Process packets.';$('progress').style.width='20%';
+});
+})();
+</script></body></html>

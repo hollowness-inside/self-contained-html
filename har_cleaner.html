@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>HAR Cleaner — LLM-ready network captures</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-soft: #f8faff;
+      --text: #172033;
+      --muted: #667085;
+      --muted-2: #8791a3;
+      --line: #e5e9f1;
+      --line-strong: #d7deea;
+      --accent: #4968e8;
+      --accent-dark: #3654d4;
+      --accent-soft: #eef2ff;
+      --green: #16835d;
+      --green-soft: #eaf7f1;
+      --amber: #a46113;
+      --amber-soft: #fff5e7;
+      --red: #bd4b4b;
+      --shadow: 0 8px 30px rgba(22, 34, 62, .055);
+      --radius: 14px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .topbar {
+      height: 68px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 34px; background: rgba(255,255,255,.92); border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 720; letter-spacing: -.025em; }
+    .brand-mark { width: 34px; height: 34px; display: grid; place-items: center; color: white; border-radius: 10px; background: #263a7e; }
+    .brand small { display: block; color: var(--muted); font-weight: 500; letter-spacing: 0; font-size: 11px; margin-top: 1px; }
+    .top-note { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 7px; }
+    .local-dot { width: 7px; height: 7px; border-radius: 50%; background: #20a36f; box-shadow: 0 0 0 3px #e6f7ef; }
+    .layout { max-width: 1540px; margin: 0 auto; padding: 28px 30px 42px; display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 22px; }
+    .sidebar { display: flex; flex-direction: column; gap: 15px; min-width: 0; }
+    .panel, .workspace-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .panel { padding: 18px; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .panel-heading h2 { margin: 0; font-size: 13px; font-weight: 750; letter-spacing: .01em; }
+    .step { color: var(--muted-2); font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .07em; }
+    .dropzone {
+      border: 1.5px dashed #c8d1e4; border-radius: 11px; min-height: 142px; padding: 20px 14px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+      background: linear-gradient(180deg, #fbfcff, #f8faff); transition: .15s ease;
+    }
+    .dropzone.dragover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+    .upload-icon { color: var(--accent); margin-bottom: 9px; }
+    .drop-title { font-size: 13px; font-weight: 680; }
+    .drop-sub { color: var(--muted); font-size: 11px; margin-top: 5px; }
+    .file-button { display: inline-flex; align-items: center; justify-content: center; margin-top: 12px; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: 7px; background: white; color: #34415b; font-size: 11px; font-weight: 650; }
+    .file-button:hover { border-color: #9eadd0; background: #fff; }
+    #fileInput { display: none; }
+    .file-meta { display: none; margin-top: 11px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #fbfcff; }
+    .file-meta.visible { display: flex; align-items: center; gap: 9px; }
+    .file-badge { width: 30px; height: 34px; display: grid; place-items: center; border-radius: 6px; background: #eaf0ff; color: var(--accent); flex: 0 0 auto; }
+    .file-name { font-size: 11px; font-weight: 680; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .file-size { font-size: 10px; color: var(--muted); margin-top: 3px; }
+    .remove-file { margin-left: auto; border: 0; background: transparent; color: var(--muted-2); padding: 4px; font-size: 17px; }
+    .section-label { margin: 18px 0 9px; color: #818ba0; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    .option { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; }
+    .option input[type="checkbox"] { width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--accent); flex: 0 0 auto; }
+    .option-copy { min-width: 0; }
+    .option-title { font-size: 11px; font-weight: 650; line-height: 1.35; }
+    .option-desc { margin-top: 2px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+    .field-label { display: block; margin: 9px 0 6px; font-size: 10px; color: #45516a; font-weight: 700; }
+    textarea, input[type="text"] {
+      width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px 10px;
+      color: #344054; background: #fcfdff; outline: none; font-size: 10px; line-height: 1.5; resize: vertical;
+    }
+    textarea:focus, input[type="text"]:focus { border-color: #8ea1f2; box-shadow: 0 0 0 3px #eef1ff; }
+    #domainsInput { min-height: 91px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #headersInput { min-height: 52px; }
+    .help { margin-top: 5px; color: var(--muted-2); font-size: 9px; line-height: 1.45; }
+    .run-button {
+      width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 14px;
+      border: 0; border-radius: 9px; background: var(--accent); color: white; font-size: 12px; font-weight: 750;
+      box-shadow: 0 4px 10px rgba(73,104,232,.2); transition: .15s ease;
+    }
+    .run-button:hover { background: var(--accent-dark); transform: translateY(-1px); }
+    .run-button:disabled { cursor: not-allowed; opacity: .48; transform: none; box-shadow: none; }
+    .paste-details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+    .paste-details summary { color: #58647b; font-size: 10px; cursor: pointer; font-weight: 650; }
+    .paste-details textarea { margin-top: 10px; min-height: 95px; }
+    .paste-button { margin-top: 7px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 7px; color: #46536b; background: white; font-size: 10px; font-weight: 650; }
+    .main { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+    .intro { padding: 2px 2px 1px; }
+    .eyebrow { color: var(--accent); font-size: 9px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
+    h1 { margin: 6px 0 5px; font-size: clamp(24px, 3vw, 31px); letter-spacing: -.045em; line-height: 1.1; }
+    .intro p { margin: 0; color: var(--muted); font-size: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+    .stat { border: 1px solid var(--line); border-radius: 11px; background: white; padding: 13px 15px; box-shadow: var(--shadow); min-width: 0; }
+    .stat-label { color: var(--muted); font-size: 10px; font-weight: 600; }
+    .stat-value { margin-top: 7px; font-size: 21px; font-weight: 760; letter-spacing: -.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stat-foot { margin-top: 2px; color: var(--muted-2); font-size: 9px; }
+    .stat.good .stat-value { color: var(--green); }
+    .workspace-card { min-height: 520px; display: flex; flex-direction: column; overflow: hidden; }
+    .workspace-head { padding: 15px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--line); }
+    .workspace-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .workspace-title h2 { margin: 0; font-size: 13px; font-weight: 750; }
+    .subline { color: var(--muted); font-size: 10px; margin-top: 3px; }
+    .status { padding: 5px 8px; border-radius: 20px; background: #f0f2f6; color: #687386; font-size: 9px; font-weight: 700; white-space: nowrap; }
+    .status.ready { background: var(--green-soft); color: var(--green); }
+    .status.warning { background: var(--amber-soft); color: var(--amber); }
+    .body-warning {
+      margin: 12px 15px 0; padding: 11px 13px; border: 1px solid #f0d7a8; border-radius: 9px;
+      background: #fff9ee; color: #76501d; font-size: 10px; line-height: 1.55;
+    }
+    .body-warning strong { display: block; margin-bottom: 3px; color: #654214; font-size: 11px; }
+    .body-warning code { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .toolbar { padding: 10px 15px; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); background: #fcfdff; }
+    .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 7px; }
+    .tab { padding: 6px 9px; border: 0; border-radius: 6px; background: var(--accent-soft); color: var(--accent-dark); font-size: 10px; font-weight: 700; }
+    .toolbar-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--line-strong); background: white; color: #4a566c; border-radius: 7px; font-size: 10px; font-weight: 650; }
+    .toolbar-button:hover:not(:disabled) { background: #f7f8fc; border-color: #abb7ce; }
+    .toolbar-button:disabled { opacity: .4; cursor: not-allowed; }
+    .preview-wrap { position: relative; flex: 1; min-height: 390px; background: #fbfcfe; }
+    #preview {
+      margin: 0; padding: 18px 20px; min-height: 390px; max-height: 650px; overflow: auto;
+      color: #46536b; font: 10px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre; tab-size: 2;
+    }
+    .empty-state { min-height: 390px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 30px; color: var(--muted); }
+    .empty-icon { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: #eef2ff; color: var(--accent); margin-bottom: 12px; }
+    .empty-state strong { color: #36435b; font-size: 13px; }
+    .empty-state span { max-width: 280px; margin-top: 6px; font-size: 10px; line-height: 1.55; }
+    .result-foot { display: flex; justify-content: space-between; gap: 14px; padding: 10px 17px; background: #fcfdff; border-top: 1px solid var(--line); color: var(--muted); font-size: 9px; }
+    .reason-list { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+    .reason-chip { padding: 3px 6px; border-radius: 5px; background: #f0f2f6; color: #667085; }
+    .bottom-note { color: var(--muted-2); font-size: 10px; line-height: 1.5; padding: 0 3px; }
+    .bottom-note strong { color: #58647a; }
+    .toast { position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 15px); opacity: 0; pointer-events: none; padding: 10px 14px; border-radius: 8px; background: #1d2b48; color: white; font-size: 11px; box-shadow: 0 8px 25px rgba(0,0,0,.18); transition: .2s ease; z-index: 20; }
+    .toast.show { transform: translate(-50%, 0); opacity: 1; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 310px minmax(0,1fr); padding: 22px 18px 32px; gap: 15px; }
+      .stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    }
+    @media (max-width: 720px) {
+      .topbar { padding: 0 17px; height: 60px; }
+      .top-note { font-size: 0; }
+      .layout { display: flex; flex-direction: column; padding: 20px 13px 28px; }
+      .sidebar { order: 2; }
+      .main { order: 1; }
+      .workspace-card { min-height: 420px; }
+      #preview, .preview-wrap, .empty-state { min-height: 320px; }
+      .workspace-head { padding: 13px; }
+      .toolbar { padding: 9px 10px; }
+      .toolbar-button { font-size: 9px; padding: 6px 7px; }
+      .result-foot { flex-direction: column; }
+      .reason-list { justify-content: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M5 6.5h14M5 12h9M5 17.5h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="m17 14 2 2 3-4" stroke="#9fb3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div>HAR Cleaner<small>Network capture preparation</small></div>
+    </div>
+    <div class="top-note"><span class="local-dot"></span> Runs locally in your browser · No uploads</div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-heading"><h2>Input file</h2><span class="step">01 / SOURCE</span></div>
+        <div class="dropzone" id="dropzone">
+          <svg class="upload-icon" width="27" height="27" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div class="drop-title">Drop your HAR file here</div>
+          <div class="drop-sub">or select a .har, .json, or .txt file</div>
+          <label class="file-button" for="fileInput">Browse files</label>
+          <input id="fileInput" type="file" accept=".har,.json,.txt,application/json">
+        </div>
+        <div class="file-meta" id="fileMeta">
+          <div class="file-badge"><svg width="17" height="19" viewBox="0 0 20 22" fill="none"><path d="M4 1.5h8l4 4v15H4z" stroke="currentColor" stroke-width="1.4"/><path d="M12 1.5v4h4M6.5 11h7M6.5 14h7M6.5 17h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></div>
+          <div style="min-width:0"><div class="file-name" id="fileName">capture.har</div><div class="file-size" id="fileSize">—</div></div>
+          <button class="remove-file" id="removeFile" title="Remove file" aria-label="Remove file">×</button>
+        </div>
+        <details class="paste-details">
+          <summary>Or paste HAR JSON</summary>
+          <textarea id="pasteInput" spellcheck="false" placeholder='Paste the complete HAR JSON here…'></textarea>
+          <button class="paste-button" id="usePaste">Use pasted JSON</button>
+        </details>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading"><h2>Cleanup rules</h2><span class="step">02 / FILTER</span></div>
+        <div class="section-label">Remove network noise</div>
+        <label class="option"><input id="optStatic" type="checkbox" checked><span class="option-copy"><div class="option-title">Static assets</div><div class="option-desc">Images, fonts, CSS, audio, video, and source maps.</div></span></label>
+        <label class="option"><input id="optAnalytics" type="checkbox" checked><span class="option-copy"><div class="option-title">Analytics & telemetry</div><div class="option-desc">Known tracking and monitoring hosts.</div></span></label>
+        <label class="option"><input id="optOptions" type="checkbox" checked><span class="option-copy"><div class="option-title">Preflight requests</div><div class="option-desc">Drop HTTP OPTIONS requests. Disable to debug CORS.</div></span></label>
+        <label class="field-label" for="domainsInput">Blocked domains / URL fragments</label>
+        <textarea id="domainsInput" spellcheck="false">google-analytics.com
+googletagmanager.com
+analytics.google.com
+sentry.io
+sentry-cdn.com
+datadoghq.com
+browser-intake-datadoghq.com
+segment.io
+segment.com
+hotjar.com
+mixpanel.com
+amplitude.com</textarea>
+        <div class="help">One per line. Domain matches include subdomains. Add or remove patterns as needed.</div>
+
+        <div class="section-label">Reduce payload size</div>
+        <label class="option"><input id="optBoilerplate" type="checkbox" checked><span class="option-copy"><div class="option-title">Remove HAR boilerplate</div><div class="option-desc">Cache, timings, server IP, connection IDs, page refs, and timestamps.</div></span></label>
+        <label class="option"><input id="optHeaders" type="checkbox" checked><span class="option-copy"><div class="option-title">Trim request & response headers</div><div class="option-desc">Keep allowlisted headers and all custom X-* headers; remove cookie arrays.</div></span></label>
+        <label class="field-label" for="headersInput">Header allowlist</label>
+        <input id="headersInput" type="text" value="authorization, content-type, accept" spellcheck="false">
+        <div class="help">Comma-separated names. X-* headers are always kept when header trimming is enabled.</div>
+        <label class="option" style="margin-top:5px"><input id="optRedact" type="checkbox" checked><span class="option-copy"><div class="option-title">Replace binary bodies</div><div class="option-desc">Keep JSON and other text payloads intact; replace binary request/response data with &lt;BINARY_DATA&gt;.</div></span></label>
+        <label class="option"><input id="optDevtools" type="checkbox" checked><span class="option-copy"><div class="option-title">Remove browser diagnostic metadata</div><div class="option-desc">Drop bulky Chromium initiator stacks and internal priority fields.</div></span></label>
+        <label class="option"><input id="optLatency" type="checkbox"><span class="option-copy"><div class="option-title">Preserve latency metadata</div><div class="option-desc">Keep time, timings, and startedDateTime for performance analysis.</div></span></label>
+      </section>
+      <button class="run-button" id="runButton" disabled>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 5 11 7-11 7V5Z" fill="currentColor"/></svg>
+        Clean HAR
+      </button>
+    </aside>
+
+    <main class="main">
+      <section class="intro">
+        <div class="eyebrow">Developer utility</div>
+        <h1>Make HAR files LLM-ready.</h1>
+        <p>Remove network noise, trim browser overhead, and preserve the requests that matter for debugging.</p>
+      </section>
+
+      <section class="stats" aria-label="Processing statistics">
+        <div class="stat"><div class="stat-label">Original entries</div><div class="stat-value" id="statOriginal">—</div><div class="stat-foot">Requests in source file</div></div>
+        <div class="stat"><div class="stat-label">Kept entries</div><div class="stat-value" id="statKept">—</div><div class="stat-foot">Requests in cleaned file</div></div>
+        <div class="stat good"><div class="stat-label">Removed</div><div class="stat-value" id="statRemoved">—</div><div class="stat-foot" id="statRemovedFoot">Noise entries filtered</div></div>
+        <div class="stat"><div class="stat-label">Size reduction</div><div class="stat-value" id="statReduction">—</div><div class="stat-foot" id="statSizeFoot">Waiting for a file</div></div>
+      </section>
+
+      <section class="workspace-card">
+        <div class="workspace-head">
+          <div class="workspace-title">
+            <div style="width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#eef2ff;color:#4968e8;flex:0 0 auto">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4v13H7z" stroke="currentColor" stroke-width="1.5"/><path d="M14 3.5v4h4M10 12h5M10 15h5M10 18h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+            <div style="min-width:0"><h2>Cleaned HAR output</h2><div class="subline" id="outputSubline">Your processed JSON will appear here.</div></div>
+          </div>
+          <span class="status" id="statusBadge">No file loaded</span>
+        </div>
+        <div class="body-warning" id="bodyWarnings" role="status" aria-live="polite" hidden></div>
+        <div class="toolbar">
+          <div class="toolbar-left"><span class="tab">JSON preview</span></div>
+          <div class="toolbar-right">
+            <button class="toolbar-button" id="copyButton" disabled>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="8" y="8" width="11" height="12" rx="1.5" stroke="currentColor" stroke-width="1.6"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v11A1.5 1.5 0 0 0 5.5 18H8" stroke="currentColor" stroke-width="1.6"/></svg>
+              Copy JSON
+            </button>
+            <button class="toolbar-button" id="downloadButton" disabled>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Download
+            </button>
+          </div>
+        </div>
+        <div class="preview-wrap" id="previewWrap">
+          <div class="empty-state" id="emptyState">
+            <div class="empty-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4v13H7z" stroke="currentColor" stroke-width="1.5"/><path d="M14 3.5v4h4M10 12h5M10 15h5M10 18h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
+            <strong>No HAR file processed</strong>
+            <span>Choose a HAR file or paste its JSON. The cleaned result will be shown in this panel.</span>
+          </div>
+          <pre id="preview" hidden></pre>
+        </div>
+        <div class="result-foot"><span id="previewFoot">Output is generated locally in this tab.</span><div class="reason-list" id="reasonList"></div></div>
+      </section>
+      <div class="bottom-note"><strong>Privacy:</strong> The file is parsed and cleaned entirely in your browser. Nothing is sent to a server. Review the result before sharing it with an LLM; HAR files can contain credentials, session tokens, and personal data.</div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const PLACEHOLDER = '<BINARY_DATA>';
+      const PREVIEW_LIMIT = 220000;
+      const state = { source: null, filename: 'capture.har', originalBytes: 0, outputText: '', result: null, dirty: false };
+      const $ = (id) => document.getElementById(id);
+
+      const defaultPatterns = () => $('domainsInput').value.split(/[\n,]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+      const readOptions = () => ({
+        staticAssets: $('optStatic').checked,
+        analytics: $('optAnalytics').checked,
+        options: $('optOptions').checked,
+        boilerplate: $('optBoilerplate').checked,
+        trimHeaders: $('optHeaders').checked,
+        replaceBinaryBodies: $('optRedact').checked,
+        stripDevtools: $('optDevtools').checked,
+        preserveLatency: $('optLatency').checked,
+        blockedPatterns: defaultPatterns(),
+        headerAllowlist: $('headersInput').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+      });
+
+      function formatBytes(bytes) {
+        if (!Number.isFinite(bytes)) return '—';
+        if (bytes < 1024) return `${bytes} B`;
+        const units = ['KB', 'MB', 'GB'];
+        let value = bytes / 1024;
+        let unit = 0;
+        while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+        return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unit]}`;
+      }
+
+      function showToast(message) {
+        const toast = $('toast');
+        toast.textContent = message;
+        toast.classList.add('show');
+        clearTimeout(showToast.timer);
+        showToast.timer = setTimeout(() => toast.classList.remove('show'), 2200);
+      }
+
+      function validateHar(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The input must be a HAR JSON object.');
+        if (!value.log || typeof value.log !== 'object' || !Array.isArray(value.log.entries)) {
+          throw new Error('Invalid HAR structure: expected log.entries to be an array.');
+        }
+      }
+
+      function getMime(entry) {
+        const contentMime = entry?.response?.content?.mimeType;
+        const normalizedContentMime = typeof contentMime === 'string' ? contentMime.split(';')[0].trim().toLowerCase() : '';
+        if (normalizedContentMime && normalizedContentMime !== 'x-unknown' && normalizedContentMime !== 'application/unknown') return normalizedContentMime;
+        const headers = entry?.response?.headers;
+        if (Array.isArray(headers)) {
+          const h = headers.find(item => String(item?.name || '').toLowerCase() === 'content-type');
+          if (h?.value) return String(h.value).split(';')[0].trim().toLowerCase();
+        }
+        return '';
+      }
+
+      function getPathname(rawUrl) {
+        try { return new URL(rawUrl).pathname.toLowerCase(); }
+        catch { return String(rawUrl || '').split(/[?#]/, 1)[0].toLowerCase(); }
+      }
+
+      function isStaticAsset(entry) {
+        const mime = getMime(entry);
+        if (mime.startsWith('image/') || mime.startsWith('font/') || mime.startsWith('audio/') || mime.startsWith('video/')) return true;
+        if (mime === 'text/css' || /^application\/(?:font|x-font)(?:-|\/|$)/.test(mime)) return true;
+        const path = getPathname(entry?.request?.url || '');
+        return /\.(?:map|css|avif|bmp|gif|ico|jpe?g|png|svg|webp|woff2?|ttf|otf|eot|mp3|m4a|aac|ogg|wav|mp4|webm|mov|m4v)$/i.test(path);
+      }
+
+      function hostnameFromUrl(rawUrl) {
+        try { return new URL(rawUrl).hostname.toLowerCase(); }
+        catch { return ''; }
+      }
+
+      function matchesBlockedUrl(rawUrl, patterns) {
+        const url = String(rawUrl || '').toLowerCase();
+        const host = hostnameFromUrl(rawUrl);
+        return patterns.some(pattern => {
+          const p = pattern.trim().replace(/^\*\./, '').toLowerCase();
+          if (!p) return false;
+          if (p.includes('://') || p.includes('/') || p.includes('*')) return url.includes(p.replace(/\*/g, ''));
+          return host === p || host.endsWith(`.${p}`) || url.includes(p);
+        });
+      }
+
+      function isJsonMime(mime) {
+        return /^(?:application|text)\/(?:[a-z0-9!#$&^_.+-]+\+)?json$/i.test(mime || '') || mime === 'application/x-json';
+      }
+
+      function isTextMime(mime) {
+        if (!mime) return false;
+        return mime.startsWith('text/') || isJsonMime(mime) ||
+          /^(?:application|image)\/(?:[^/]+\+)?xml$/i.test(mime) ||
+          /^application\/(?:javascript|x-javascript|ecmascript|x-www-form-urlencoded|graphql)$/i.test(mime) ||
+          mime === 'image/svg+xml';
+      }
+
+      function isBinaryMime(mime) {
+        if (!mime || mime === 'application/octet-stream' || mime === 'application/binary') return false;
+        if (mime === 'image/svg+xml') return false;
+        return /^(?:image\/|font\/|audio\/|video\/|application\/(?:pdf|zip|gzip|x-7z-compressed|x-rar-compressed|x-protobuf|wasm|vnd\.[^/]+\.binary)|application\/(?:font|x-font)(?:-|\/|$))/i.test(mime);
+      }
+
+      function isGenericBinaryMime(mime) {
+        return mime === 'application/octet-stream' || mime === 'application/binary';
+      }
+
+      function hasBinaryControls(text) {
+        if (typeof text !== 'string' || text.length < 8) return false;
+        const controls = text.match(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g);
+        return !!controls && controls.length > Math.max(2, text.length * 0.015);
+      }
+
+      function looksLikeJson(text) {
+        if (typeof text !== 'string' || !text.trim()) return false;
+        try {
+          JSON.parse(text);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function decodeBase64Utf8(value) {
+        if (typeof value !== 'string') return null;
+        const compact = value.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+        if (!compact || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 === 1) return null;
+        try {
+          const padded = compact + '='.repeat((4 - compact.length % 4) % 4);
+          const binary = atob(padded);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch {
+          return null;
+        }
+      }
+
+      function replaceBodyWithBinaryPlaceholder(body) {
+        body.text = PLACEHOLDER;
+        delete body.encoding;
+      }
+
+      // HAR's `encoding: "base64"` describes how `text` is represented in the
+      // HAR file, not necessarily the MIME type of the original response.
+      // Decode base64 when it represents text; discard only genuinely binary data.
+      function sanitizeBody(body, mime) {
+        if (!body || typeof body !== 'object' || typeof body.text !== 'string') return;
+
+        const text = body.text;
+        const normalizedMime = String(mime || '').split(';')[0].trim().toLowerCase();
+        const base64Encoded = String(body.encoding || '').toLowerCase() === 'base64';
+
+        // Definite binary media/formats take precedence over accidental text-like content.
+        if (isBinaryMime(normalizedMime)) {
+          replaceBodyWithBinaryPlaceholder(body);
+          return;
+        }
+
+        if (base64Encoded) {
+          const decoded = decodeBase64Utf8(text);
+          const textualMime = isTextMime(normalizedMime);
+          const decodedJson = decoded !== null && looksLikeJson(decoded);
+          if (decoded !== null && !hasBinaryControls(decoded) && (textualMime || decodedJson)) {
+            body.text = decoded;
+            delete body.encoding;
+            return;
+          }
+          replaceBodyWithBinaryPlaceholder(body);
+          return;
+        }
+
+        // Preserve JSON bodies exactly, including long string values that happen
+        // to resemble base64. Do not truncate or rewrite application payloads.
+        if (isJsonMime(normalizedMime)) {
+          if (hasBinaryControls(text)) replaceBodyWithBinaryPlaceholder(body);
+          return;
+        }
+
+        // Some APIs mislabel JSON as application/octet-stream or omit Content-Type.
+        if (looksLikeJson(text)) return;
+
+        if (isGenericBinaryMime(normalizedMime) || hasBinaryControls(text)) {
+          replaceBodyWithBinaryPlaceholder(body);
+        }
+      }
+
+      function getRequestMime(entry) {
+        const postDataMime = entry?.request?.postData?.mimeType;
+        if (typeof postDataMime === 'string' && postDataMime.trim()) {
+          return postDataMime.split(';')[0].trim().toLowerCase();
+        }
+        const headers = entry?.request?.headers;
+        if (Array.isArray(headers)) {
+          const header = headers.find(item => String(item?.name || '').toLowerCase() === 'content-type');
+          if (header?.value) return String(header.value).split(';')[0].trim().toLowerCase();
+        }
+        return '';
+      }
+
+      function filterHeaders(headers, allowlist) {
+        if (!Array.isArray(headers)) return headers;
+        const allowed = new Set(allowlist);
+        return headers.filter(header => {
+          const name = String(header?.name || '').trim().toLowerCase();
+          return name.startsWith('x-') || allowed.has(name);
+        });
+      }
+
+      function cleanEntry(sourceEntry, options) {
+        // Clone before editing so the original parsed HAR remains untouched.
+        const entry = JSON.parse(JSON.stringify(sourceEntry));
+        if (options.boilerplate) {
+          for (const key of ['cache', 'serverIPAddress', 'connection', 'pageref']) delete entry[key];
+          if (!options.preserveLatency) {
+            delete entry.startedDateTime;
+            delete entry.timings;
+            delete entry.time;
+          }
+        }
+        if (options.stripDevtools) {
+          for (const key of ['_initiator', '_priority', '_initialPriority', '_resourceType', '_connectionId']) delete entry[key];
+          if (entry.response && typeof entry.response === 'object') {
+            delete entry.response._transferSize;
+            delete entry.response._fetchedViaServiceWorker;
+          }
+        }
+        if (options.trimHeaders) {
+          if (entry.request && typeof entry.request === 'object') {
+            if (Array.isArray(entry.request.headers)) entry.request.headers = filterHeaders(entry.request.headers, options.headerAllowlist);
+            delete entry.request.cookies;
+          }
+          if (entry.response && typeof entry.response === 'object') {
+            if (Array.isArray(entry.response.headers)) entry.response.headers = filterHeaders(entry.response.headers, options.headerAllowlist);
+            delete entry.response.cookies;
+          }
+        }
+        if (options.replaceBinaryBodies) {
+          const responseContent = entry.response?.content;
+          sanitizeBody(responseContent, getMime(entry));
+
+          const postData = entry.request?.postData;
+          sanitizeBody(postData, getRequestMime(entry));
+        }
+        return entry;
+      }
+
+      function findMissingResponseBodies(entries, retainedIndexes = null) {
+        const missing = [];
+        for (let index = 0; index < entries.length; index++) {
+          if (retainedIndexes && !retainedIndexes.has(index)) continue;
+          const entry = entries[index];
+          const content = entry?.response?.content;
+          const size = Number(content?.size);
+          const hasDeclaredBody = Number.isFinite(size) && size > 0;
+          const hasText = typeof content?.text === 'string' && content.text.length > 0;
+          if (!hasDeclaredBody || hasText) continue;
+
+          let endpoint = entry?.request?.url || '(URL unavailable)';
+          try {
+            const parsed = new URL(endpoint);
+            endpoint = `${parsed.origin}${parsed.pathname}`;
+          } catch { /* retain the source value for non-URL request targets */ }
+
+          missing.push({
+            index: index + 1,
+            method: String(entry?.request?.method || 'UNKNOWN').toUpperCase(),
+            endpoint,
+            status: entry?.response?.status ?? 'unknown',
+            mimeType: content?.mimeType || 'unknown',
+            size
+          });
+        }
+        missing.sort((a, b) => {
+          const aJson = /\bjson\b/i.test(a.mimeType) ? 1 : 0;
+          const bJson = /\bjson\b/i.test(b.mimeType) ? 1 : 0;
+          const aSuccess = Number(a.status) >= 200 && Number(a.status) < 300 ? 1 : 0;
+          const bSuccess = Number(b.status) >= 200 && Number(b.status) < 300 ? 1 : 0;
+          return bJson - aJson || bSuccess - aSuccess || b.size - a.size;
+        });
+        return missing;
+      }
+
+      function cleanHar(input, options) {
+        validateHar(input);
+        const output = JSON.parse(JSON.stringify(input));
+        const originalEntries = input.log.entries;
+        const reasonCounts = { static: 0, analytics: 0, options: 0 };
+        const kept = [];
+        const keptSourceIndexes = [];
+
+        for (let sourceIndex = 0; sourceIndex < originalEntries.length; sourceIndex++) {
+          const entry = originalEntries[sourceIndex];
+          const url = entry?.request?.url || '';
+          const method = String(entry?.request?.method || '').toUpperCase();
+          let reason = '';
+          if (options.staticAssets && isStaticAsset(entry)) reason = 'static';
+          else if (options.analytics && matchesBlockedUrl(url, options.blockedPatterns)) reason = 'analytics';
+          else if (options.options && method === 'OPTIONS') reason = 'options';
+
+          if (reason) reasonCounts[reason]++;
+          else {
+            kept.push(cleanEntry(entry, options));
+            keptSourceIndexes.push(sourceIndex);
+          }
+        }
+
+        output.log.entries = kept;
+        if (options.boilerplate && !options.preserveLatency && Array.isArray(output.log.pages)) {
+          for (const page of output.log.pages) {
+            if (page && typeof page === 'object') delete page.startedDateTime;
+          }
+        }
+        return {
+          output,
+          originalCount: originalEntries.length,
+          keptCount: kept.length,
+          removedCount: originalEntries.length - kept.length,
+          reasonCounts,
+          missingResponseBodies: findMissingResponseBodies(originalEntries, new Set(keptSourceIndexes))
+        };
+      }
+
+      function setStatus(text, kind = '') {
+        const badge = $('statusBadge');
+        badge.textContent = text;
+        badge.className = `status${kind ? ` ${kind}` : ''}`;
+      }
+
+      function setDirty() {
+        if (!state.source) return;
+        state.dirty = true;
+        setStatus('Settings changed', 'warning');
+        $('outputSubline').textContent = 'Settings have changed. Re-run cleanup to refresh this output.';
+      }
+
+      function updateStats(result, outputText) {
+        $('statOriginal').textContent = result.originalCount.toLocaleString();
+        $('statKept').textContent = result.keptCount.toLocaleString();
+        $('statRemoved').textContent = result.removedCount.toLocaleString();
+        const outputBytes = new Blob([outputText]).size;
+        const sourceBytes = state.originalBytes || outputBytes;
+        const reduction = sourceBytes > 0 ? (1 - outputBytes / sourceBytes) * 100 : 0;
+        $('statReduction').textContent = `${reduction < 0 ? '−' : ''}${Math.abs(reduction).toFixed(1)}%`;
+        $('statRemovedFoot').textContent = result.originalCount ? `${((result.removedCount / result.originalCount) * 100).toFixed(1)}% of entries removed` : 'No entries in source';
+        $('statSizeFoot').textContent = `${formatBytes(sourceBytes)} → ${formatBytes(outputBytes)}`;
+      }
+
+      function renderReasons(counts) {
+        const items = [
+          ['static', 'Static assets'],
+          ['analytics', 'Telemetry'],
+          ['options', 'OPTIONS']
+        ].filter(([key]) => counts[key] > 0);
+        $('reasonList').innerHTML = items.map(([key, label]) => `<span class="reason-chip">${label}: ${counts[key]}</span>`).join('');
+      }
+
+      function renderBodyWarnings(items) {
+        const panel = $('bodyWarnings');
+        if (!items.length) {
+          panel.hidden = true;
+          panel.textContent = '';
+          return;
+        }
+        const examples = items.slice(0, 3).map(item =>
+          `<div>Entry ${item.index}: <code>${escapeHtml(item.method)} ${escapeHtml(item.endpoint)}</code> — ${escapeHtml(String(item.status))}, ${escapeHtml(item.mimeType)}, ${formatBytes(item.size)}.</div>`
+        ).join('');
+        panel.innerHTML = `<strong>${items.length} retained response${items.length === 1 ? '' : 's'} have no body text in the source HAR.</strong>` +
+          `<div>The HAR records a non-zero response size, but does not contain <code>response.content.text</code>. The cleaner cannot reconstruct omitted response bodies. Re-export the capture with response content included.</div>${examples}`;
+        panel.hidden = false;
+      }
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, char => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
+      }
+
+      function processCurrent() {
+        if (!state.source) return;
+        try {
+          const result = cleanHar(state.source, readOptions());
+          const outputText = JSON.stringify(result.output, null, 2);
+          state.result = result;
+          state.outputText = outputText;
+          state.dirty = false;
+          $('emptyState').hidden = true;
+          $('preview').hidden = false;
+          $('preview').textContent = outputText.length > PREVIEW_LIMIT
+            ? `${outputText.slice(0, PREVIEW_LIMIT)}\n\n… Preview truncated. The full ${formatBytes(new Blob([outputText]).size)} output is available via Copy JSON or Download.`
+            : outputText;
+          $('previewFoot').textContent = outputText.length > PREVIEW_LIMIT ? `Preview limited to ${PREVIEW_LIMIT.toLocaleString()} characters; copy/download contains the full JSON.` : `${outputText.length.toLocaleString()} characters · ${formatBytes(new Blob([outputText]).size)}`;
+          $('outputSubline').textContent = `${state.filename} · ${result.keptCount.toLocaleString()} of ${result.originalCount.toLocaleString()} entries retained`;
+          setStatus('Cleaned successfully', 'ready');
+          $('copyButton').disabled = false;
+          $('downloadButton').disabled = false;
+          updateStats(result, outputText);
+          renderReasons(result.reasonCounts);
+          renderBodyWarnings(result.missingResponseBodies);
+          $('runButton').innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="m5 12 4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Re-clean HAR';
+        } catch (error) {
+          setStatus('Could not process file', 'warning');
+          showToast(error.message || 'An unexpected error occurred.');
+        }
+      }
+
+      async function loadText(text, filename, originalBytes) {
+        let parsed;
+        try { parsed = JSON.parse(text); }
+        catch (error) { throw new Error(`Invalid JSON: ${error.message}`); }
+        validateHar(parsed);
+        state.source = parsed;
+        state.filename = filename || 'capture.har';
+        state.originalBytes = originalBytes ?? new Blob([text]).size;
+        $('fileName').textContent = state.filename;
+        $('fileSize').textContent = `${formatBytes(state.originalBytes)} · ${parsed.log.entries.length.toLocaleString()} entries`;
+        $('fileMeta').classList.add('visible');
+        $('runButton').disabled = false;
+        processCurrent();
+      }
+
+      async function loadFile(file) {
+        if (!file) return;
+        try {
+          const text = await file.text();
+          await loadText(text, file.name, file.size);
+        } catch (error) {
+          state.source = null;
+          $('runButton').disabled = true;
+          setStatus('Invalid input', 'warning');
+          showToast(error.message || 'Unable to read this file.');
+        }
+      }
+
+      function clearFile() {
+        state.source = null;
+        state.outputText = '';
+        state.result = null;
+        state.dirty = false;
+        state.originalBytes = 0;
+        $('fileInput').value = '';
+        $('fileMeta').classList.remove('visible');
+        $('runButton').disabled = true;
+        $('runButton').innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="m8 5 11 7-11 7V5Z" fill="currentColor"/></svg> Clean HAR';
+        $('emptyState').hidden = false;
+        $('preview').hidden = true;
+        $('preview').textContent = '';
+        $('copyButton').disabled = true;
+        $('downloadButton').disabled = true;
+        $('outputSubline').textContent = 'Your processed JSON will appear here.';
+        $('previewFoot').textContent = 'Output is generated locally in this tab.';
+        $('reasonList').innerHTML = '';
+        $('bodyWarnings').hidden = true;
+        $('bodyWarnings').textContent = '';
+        for (const id of ['statOriginal', 'statKept', 'statRemoved', 'statReduction']) $(id).textContent = '—';
+        $('statRemovedFoot').textContent = 'Noise entries filtered';
+        $('statSizeFoot').textContent = 'Waiting for a file';
+        setStatus('No file loaded');
+      }
+
+      async function copyOutput() {
+        if (!state.outputText) return;
+        try {
+          await navigator.clipboard.writeText(state.outputText);
+        } catch {
+          const field = document.createElement('textarea');
+          field.value = state.outputText;
+          field.style.position = 'fixed'; field.style.opacity = '0';
+          document.body.appendChild(field); field.select();
+          const success = document.execCommand('copy');
+          field.remove();
+          if (!success) { showToast('Clipboard access is unavailable in this browser.'); return; }
+        }
+        showToast('Cleaned HAR copied to clipboard.');
+      }
+
+      function downloadOutput() {
+        if (!state.outputText) return;
+        const blob = new Blob([state.outputText], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const base = state.filename.replace(/\.(?:har|json|txt)$/i, '') || 'capture';
+        a.href = url;
+        a.download = `${base}.cleaned.har`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      $('fileInput').addEventListener('change', event => loadFile(event.target.files?.[0]));
+      $('removeFile').addEventListener('click', clearFile);
+      $('runButton').addEventListener('click', processCurrent);
+      $('copyButton').addEventListener('click', copyOutput);
+      $('downloadButton').addEventListener('click', downloadOutput);
+      $('usePaste').addEventListener('click', async () => {
+        const text = $('pasteInput').value.trim();
+        if (!text) { showToast('Paste HAR JSON first.'); return; }
+        try { await loadText(text, 'pasted-capture.har', new Blob([text]).size); }
+        catch (error) { setStatus('Invalid input', 'warning'); showToast(error.message || 'Unable to parse pasted JSON.'); }
+      });
+
+      for (const id of ['optStatic', 'optAnalytics', 'optOptions', 'domainsInput', 'optBoilerplate', 'optHeaders', 'headersInput', 'optRedact', 'optDevtools', 'optLatency']) {
+        $(id).addEventListener('input', setDirty);
+        $(id).addEventListener('change', setDirty);
+      }
+
+      const dropzone = $('dropzone');
+      ['dragenter', 'dragover'].forEach(type => dropzone.addEventListener(type, event => {
+        event.preventDefault(); event.stopPropagation(); dropzone.classList.add('dragover');
+      }));
+      ['dragleave', 'drop'].forEach(type => dropzone.addEventListener(type, event => {
+        event.preventDefault(); event.stopPropagation(); dropzone.classList.remove('dragover');
+      }));
+      dropzone.addEventListener('drop', event => loadFile(event.dataTransfer?.files?.[0]));
+      document.addEventListener('dragover', event => event.preventDefault());
+      document.addEventListener('drop', event => event.preventDefault());
+
+      // Expose pure functions for optional local testing; no network or external dependencies are used.
+      window.HARCleaner = { cleanHar, readOptions, validateHar, sanitizeBody, decodeBase64Utf8, isJsonMime, isBinaryMime, findMissingResponseBodies };
+    })();
+  </script>
+</body>
+</html>
