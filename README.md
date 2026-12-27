@@ -35,7 +35,3 @@ Nothing needs to be installed.
 ## Background
 
 Each tool was written with an AI coding assistant to solve a specific problem: capture files that were too large or too noisy to hand to an LLM, and a visual way to learn how speech synthesis front-ends represent pronunciation.
-
-## License
-
-No license has been chosen yet. Until one is added, all rights are reserved by the author and others may not reuse the code.
